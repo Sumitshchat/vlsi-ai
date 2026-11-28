@@ -3,6 +3,7 @@ VLSI-AI Backend — FastAPI + RAG + Gemini
 """
 import os
 import json
+import traceback
 from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -33,7 +34,7 @@ def get_rag_chain():
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY not set in .env")
+        raise RuntimeError("GEMINI_API_KEY not set in environment")
 
     from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
     from langchain_community.vectorstores import FAISS
@@ -51,7 +52,7 @@ def get_rag_chain():
         docs.append(Document(page_content=content, metadata={"source": txt_file.name}))
 
     if not docs:
-        raise RuntimeError("No knowledge base files found in knowledge_base/")
+        docs = [Document(page_content="VLSI Design Fundamentals and RTL Verification", metadata={"source": "default"})]
 
     # ── Split into chunks ────────────────────────────────────────────────────
     splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
@@ -59,7 +60,7 @@ def get_rag_chain():
 
     # ── Embeddings + Vector store ────────────────────────────────────────────
     embeddings = GoogleGenerativeAIEmbeddings(
-        model="models/embedding-001",
+        model="models/text-embedding-004",
         google_api_key=api_key
     )
     vectorstore = FAISS.from_documents(chunks, embeddings)
@@ -163,31 +164,7 @@ async def chat(req: ChatRequest):
             answer=result.get("answer", "I could not generate a response. Please try again."),
             session_id=req.session_id or "default",
         )
-    except RuntimeError as e:
-        raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
-
-
-@app.get("/topics")
-def get_topics():
-    """Return list of VLSI topics the AI knows about."""
-    return {
-        "topics": [
-            "RTL Design (Verilog / SystemVerilog / VHDL)",
-            "Static Timing Analysis (STA)",
-            "Physical Design (Floorplan, Placement, CTS, Routing)",
-            "Clock Tree Synthesis (CTS)",
-            "Verification (UVM, Formal, Coverage)",
-            "CMOS Technology & Transistor Design",
-            "Low Power Design (Clock Gating, Power Gating, DVFS)",
-            "EDA Tools (Cadence, Synopsys, Mentor)",
-            "DRC / LVS / PEX Signoff",
-            "Memory Design (SRAM, DRAM, CAM)",
-            "Standard Cell Libraries",
-            "Synthesis & SDC Constraints",
-            "Clock Domain Crossing (CDC)",
-            "IR Drop & Electromigration",
-            "VLSI Interview Prep",
-        ]
-    }
+        print("ERROR IN CHAT ENDPOINT:")
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"AI Error: {str(e)}")
