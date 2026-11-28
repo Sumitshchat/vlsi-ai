@@ -1,0 +1,246 @@
+====== VLSI DESIGN FUNDAMENTALS ======
+
+## 1. CMOS Technology Basics
+CMOS (Complementary Metal-Oxide-Semiconductor) uses both NMOS and PMOS transistors to create logic gates.
+- NMOS: conducts when gate voltage is HIGH. Used for pull-down network (PDN).
+- PMOS: conducts when gate voltage is LOW. Used for pull-up network (PUN).
+- CMOS inverter: PMOS (source to VDD) + NMOS (source to GND), drains connected = output.
+- Static power in CMOS: ideally zero (only leakage). Dynamic power = alpha * C * V^2 * f
+- Noise margins: NMH = VOH - VIH, NML = VIL - VOL
+
+## 2. MOSFET Operating Regions
+- Cutoff: Vgs < Vth → transistor OFF, Id ≈ 0
+- Linear/Triode: Vgs > Vth and Vds < Vgs-Vth → Id = μCox(W/L)[(Vgs-Vth)Vds - Vds²/2]
+- Saturation: Vgs > Vth and Vds >= Vgs-Vth → Id = (1/2)μCox(W/L)(Vgs-Vth)²
+- Short channel effects: DIBL, velocity saturation, channel length modulation
+
+## 3. RTL Design (Register Transfer Level)
+RTL describes hardware behavior using registers and combinational logic.
+- Verilog: Hardware description language. module, always, assign, wire, reg, begin/end
+- SystemVerilog: Enhanced Verilog with OOP for verification. interface, class, rand, constraint
+- VHDL: Strongly typed HDL. entity, architecture, process, signal, std_logic
+- Synthesis: RTL code → logic gates (using tools like Synopsys Design Compiler)
+
+## 4. Verilog Key Concepts
+```verilog
+// D Flip Flop (synthesizable)
+module dff (
+  input  clk, rst_n, d,
+  output reg q
+);
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) q <= 1'b0;
+    else        q <= d;
+  end
+endmodule
+
+// FSM - Moore style
+module fsm (
+  input clk, rst_n, in,
+  output reg out
+);
+  typedef enum logic [1:0] {IDLE, S1, S2} state_t;
+  state_t state, next_state;
+  
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) state <= IDLE;
+    else        state <= next_state;
+    
+  always @(*) begin // next state logic
+    case(state)
+      IDLE: next_state = in ? S1 : IDLE;
+      S1:   next_state = in ? S2 : IDLE;
+      S2:   next_state = S2;
+    endcase
+  end
+  
+  always @(*) out = (state == S2); // output logic
+endmodule
+```
+
+## 5. Static Timing Analysis (STA)
+STA verifies that all timing paths in the design meet requirements without simulation.
+- Setup time: Data must be stable BEFORE clock edge. Violation → hold data longer (increase clock period)
+- Hold time: Data must remain stable AFTER clock edge. Violation → add buffers to data path
+- Slack = Required Arrival Time (RAT) - Actual Arrival Time (AAT)
+  - Positive slack → timing MET
+  - Negative slack → timing VIOLATED (critical)
+- Clock skew: Difference in clock arrival times at different FF. σ = t_clk2 - t_clk1
+- Timing paths: reg-to-reg, input-to-reg, reg-to-output, input-to-output
+- Setup check: T_cycle - T_setup - T_clock_skew >= T_data_path
+- Hold check: T_data_path >= T_hold + T_clock_skew
+
+## 6. Physical Design Flow
+Physical design converts synthesized netlist to GDSII (chip layout).
+Steps:
+1. Floorplanning: Define chip area, place macros (RAMs, IPs), define power grid
+2. Power Planning: Create VDD/VSS rings and stripes (power grid)
+3. Placement: Place standard cells. Global placement → Legalization → Detailed placement
+4. Clock Tree Synthesis (CTS): Build balanced clock distribution tree to minimize skew
+5. Routing: Connect all nets. Global routing → Detailed routing (track assignment)
+6. Signoff: Final timing (STA), DRC, LVS, IR drop, Electromigration checks
+
+## 7. Clock Tree Synthesis (CTS)
+CTS builds a tree structure to distribute clock signal to all flip-flops.
+- Goal: Minimize clock skew and insertion delay
+- H-tree topology: Symmetric binary tree for minimum skew
+- Clock buffers/inverters used to drive clock loads
+- Useful skew: Intentional skew to fix hold violations
+- CTS tools: Innovus (Cadence), ICC2 (Synopsys)
+
+## 8. VLSI Design Flow (Complete)
+1. Specification → 2. Architecture → 3. RTL Design → 4. Functional Verification → 
+5. Synthesis → 6. STA → 7. Physical Design → 8. Signoff → 9. Tape-out → 10. Fabrication
+
+## 9. Logic Synthesis
+Synthesis converts RTL to gate-level netlist.
+- Tool: Synopsys Design Compiler (DC), Cadence Genus
+- Constraints file: SDC (Synopsys Design Constraints)
+  - create_clock: define clock period
+  - set_input_delay, set_output_delay: I/O timing
+  - set_max_area: area optimization target
+- Liberty (.lib) file: standard cell timing/power models
+- Optimization goals: Area, Speed, Power (trade-offs)
+
+## 10. Verification Methods
+- Functional Simulation: Testbench-driven logic verification (ModelSim, VCS, Questa)
+- UVM (Universal Verification Methodology): OOP testbench framework in SystemVerilog
+  - Components: uvm_driver, uvm_monitor, uvm_scoreboard, uvm_agent, uvm_env
+  - Phases: build_phase, connect_phase, run_phase
+- Formal Verification: Mathematical proof of correctness (Cadence JasperGold)
+- Code Coverage: Line, branch, toggle, FSM coverage
+- Functional Coverage: Covergroup, coverpoint, cross coverage
+
+## 11. DRC & LVS
+- DRC (Design Rule Check): Verifies layout follows foundry manufacturing rules
+  - Rules: minimum width, spacing, enclosure, density
+  - Tools: Calibre DRC (Mentor), Pegasus (Cadence)
+- LVS (Layout vs Schematic): Verifies layout matches schematic/netlist
+  - Extracts netlist from layout and compares to reference
+  - Tools: Calibre LVS, Assura
+- PEX (Parasitic Extraction): Extracts R, C parasitics from layout for post-layout simulation
+
+## 12. Power Analysis
+- Dynamic power: P_dyn = alpha * C_L * V_DD^2 * f (switching activity * capacitance * voltage * freq)
+- Static power: P_static = I_leakage * V_DD (leakage through OFF transistors)
+- Low power techniques:
+  - Clock gating: Disable clock to idle blocks
+  - Power gating: Shut off power to idle domains (adds sleep transistor)
+  - Multi-Vt: Use High-Vt cells in non-critical paths (less leakage)
+  - Voltage scaling: DVFS (Dynamic Voltage and Frequency Scaling)
+  - Multi-supply voltage: Different voltage domains
+
+## 13. Memory Design
+- SRAM cell: 6T cell (2 access transistors + 2 inverters cross-coupled)
+  - Read: Prechargd bitlines, enable WL, read differential voltage
+  - Write: Drive one BL low, enable WL, overwrite cell
+- DRAM: 1T1C cell, requires periodic refresh (every 64ms)
+- CAM (Content Addressable Memory): Search by content, used in TLBs, caches
+- Register File: Multi-ported SRAM for processor register storage
+
+## 14. EDA Tools Reference
+| Task | Cadence | Synopsys | Mentor/Siemens |
+|------|---------|----------|----------------|
+| Simulation | Incisive/Xcelium | VCS | ModelSim/Questa |
+| Synthesis | Genus | Design Compiler | - |
+| Place & Route | Innovus | ICC2 | - |
+| STA | Tempus | PrimeTime | - |
+| DRC/LVS | Pegasus/Assura | Calibre | Calibre |
+| Formal Verif | JasperGold | VC Formal | - |
+| Schematic | Virtuoso | - | - |
+
+## 15. Standard Cell Library
+Standard cells are pre-designed basic logic gates optimized for a process node.
+- Drive strengths: X1, X2, X4, X8 (higher = more current, larger area)
+- Cell types: Inverter, NAND, NOR, XOR, MUX, DFF, Latch, Buffer
+- Characterized for: timing (Liberty .lib), layout (LEF), power
+- Process nodes: 180nm, 130nm, 90nm, 65nm, 45nm, 28nm, 16nm, 7nm, 5nm, 3nm
+
+## 16. Interconnect & RC Delay
+- RC delay: τ = 0.69 * R * C (Elmore delay model)
+- Wire resistance: R = ρ * L / (W * t)
+- Wire capacitance: coupling cap (between wires) + ground cap
+- Repeater insertion: Break long wires with buffers to reduce delay
+- As process scales: wire resistance increases, capacitance stays similar (RC delay dominates)
+
+## 17. VLSI Interview Questions (Common)
+Q: What is setup and hold time?
+A: Setup time is the minimum time data must be stable before clock edge. Hold time is minimum time after clock edge. Both are required for FF to reliably capture data.
+
+Q: What is metastability?
+A: When a FF input violates setup/hold, the output can go to an indeterminate state between 0 and 1, oscillating until it resolves. Avoided using synchronizers.
+
+Q: What is CDC (Clock Domain Crossing)?
+A: Signals crossing between different clock domains risk metastability. Solutions: 2-FF synchronizer, handshake protocols, async FIFOs.
+
+Q: Difference between latch and flip-flop?
+A: Latch is level-sensitive (transparent when enabled). Flip-flop is edge-triggered. FFs preferred in synchronous design for predictability.
+
+Q: What causes hold violation and how to fix it?
+A: Hold violation = data changes too fast after clock edge. Fix: add delay buffers on data path (never on clock path as it worsens setup).
+
+Q: What is IR drop?
+A: Voltage drop across power grid resistance. Reduces effective VDD at cell, slowing it down and causing timing failures. Fixed by widening power stripes or adding decaps.
+
+## 18. Timing Constraints (SDC)
+```tcl
+# Define 500MHz clock on port clk
+create_clock -name clk -period 2.0 [get_ports clk]
+
+# Clock uncertainty (skew + jitter)
+set_clock_uncertainty -setup 0.1 [get_clocks clk]
+set_clock_uncertainty -hold  0.05 [get_clocks clk]
+
+# Input/output delays
+set_input_delay  -clock clk -max 0.5 [get_ports data_in]
+set_output_delay -clock clk -max 0.3 [get_ports data_out]
+
+# False path (no timing check)
+set_false_path -from [get_ports rst_n]
+
+# Multicycle path (data takes 2 cycles)
+set_multicycle_path 2 -setup -from [get_cells slow_reg*]
+```
+
+## 19. UVM Testbench Structure
+```systemverilog
+// Sequence Item (transaction)
+class my_seq_item extends uvm_sequence_item;
+  `uvm_object_utils(my_seq_item)
+  rand logic [7:0] data;
+  rand logic       valid;
+  constraint c_valid { valid dist {1:=70, 0:=30}; }
+endclass
+
+// Driver
+class my_driver extends uvm_driver #(my_seq_item);
+  `uvm_component_utils(my_driver)
+  virtual my_if vif;
+  
+  task run_phase(uvm_phase phase);
+    forever begin
+      my_seq_item item;
+      seq_item_port.get_next_item(item);
+      // Drive to DUT interface
+      vif.data  <= item.data;
+      vif.valid <= item.valid;
+      @(posedge vif.clk);
+      seq_item_port.item_done();
+    end
+  endtask
+endclass
+```
+
+## 20. Low Power Design Techniques
+- Clock Gating: Insert clock gate cell (ICG) to disable clock when data doesn't change
+  - Saves: switching power of FF and downstream logic
+  - ICG = AND gate + latch (to prevent glitches)
+- Power Gating: Add header (PMOS) or footer (NMOS) sleep transistors
+  - Shut off entire power domain → saves both dynamic and leakage
+  - Requires: retention registers, isolation cells, power-on reset sequence
+- Multi-Vt strategy:
+  - HVT cells: High threshold → low leakage, slow → use in non-critical paths
+  - LVT cells: Low threshold → high leakage, fast → use on critical timing paths
+  - SVT cells: Standard, balanced trade-off
+- Body Biasing: Adjust substrate voltage to tune Vt dynamically
+- DVFS: Scale voltage and frequency together based on workload demand
