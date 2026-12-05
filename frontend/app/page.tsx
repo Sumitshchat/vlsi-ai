@@ -26,7 +26,16 @@ interface Message {
   timestamp: Date;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000")
+  .trim()
+  .replace(/\/+$/, "");
+
+function createSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 // ─── Suggested questions ─────────────────────────────────────────────────────
 const SUGGESTIONS = [
@@ -44,6 +53,7 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [showScroll, setShowScroll] = useState(false);
+  const sessionIdRef = useRef<string>(createSessionId());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -95,10 +105,18 @@ export default function Home() {
         const res = await fetch(`${API_URL}/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: msg }),
+          body: JSON.stringify({
+            message: msg,
+            session_id: sessionIdRef.current,
+          }),
         });
 
-        if (!res.ok) throw new Error(`Server error: ${res.status}`);
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          const detail = errBody?.detail || `Server error (${res.status})`;
+          throw new Error(detail);
+        }
+
         const data = await res.json();
 
         const aiMsg: Message = {
@@ -108,12 +126,18 @@ export default function Home() {
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, aiMsg]);
-      } catch (err) {
+      } catch (err: any) {
+        const isNetworkErr =
+          err instanceof TypeError ||
+          String(err?.message || "").toLowerCase().includes("failed to fetch");
+        const errorText = isNetworkErr
+          ? "⚠️ **Backend Unreachable** — The VLSI-AI server may be waking up from sleep (~30s on free tier). Please wait a moment and try again."
+          : `⚠️ **Backend Error** — ${err?.message || "Unexpected error occurred."}`;
+
         const errMsg: Message = {
           id: (Date.now() + 1).toString(),
           role: "assistant",
-          content:
-            "⚠️ **Connection Error** — Could not reach the VLSI-AI backend.\n\nMake sure the backend server is running:\n```bash\ncd backend && uvicorn main:app --reload\n```",
+          content: errorText,
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, errMsg]);
@@ -131,7 +155,10 @@ export default function Home() {
     }
   };
 
-  const clearChat = () => setMessages([]);
+  const clearChat = () => {
+    setMessages([]);
+    sessionIdRef.current = createSessionId();
+  };
 
   return (
     <div className="flex flex-col h-screen bg-slate-950 overflow-hidden">
