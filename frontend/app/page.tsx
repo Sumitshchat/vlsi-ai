@@ -179,7 +179,7 @@ export default function Home() {
 
         <div className="flex items-center gap-2">
           <span className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-400/10 px-2.5 py-1 rounded-full border border-emerald-400/20">
-            <Zap className="w-3 h-3" /> Powered by Gemini
+            <Zap className="w-3 h-3" /> VLSI Expert AI
           </span>
           {messages.length > 0 && (
             <button
