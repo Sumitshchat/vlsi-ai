@@ -1,0 +1,52 @@
+====== RTL DESIGN, SYSTEMVERILOG & UVM ======
+
+## 1. Verilog / SystemVerilog Synthesis Rules & Common Traps
+1. **Blocking (`=`) vs Non-Blocking (`<=`)**:
+   - Sequential logic (`always_ff @(posedge clk)`): ALWAYS use `<=`. Using `=` causes simulation/synthesis race conditions between flip-flops.
+   - Combinational logic (`always_comb` or `always @(*)`): ALWAYS use `=`.
+2. **Unintentional Latches**:
+   - Occur in combinational `always` blocks when an output is not assigned on ALL branches (`if` without `else`, incomplete `case` without `default`).
+   - Fix: Assign default values at the top of `always_comb` (e.g., `next_state = state; out = 1'b0;`).
+3. **Avoid `// synopsys full_case parallel_case`**:
+   - Creates dangerous simulation vs synthesis mismatches! Use `unique case` / `priority case` in SystemVerilog carefully, or write explicit `default:` branches.
+4. **SystemVerilog Best Practices**:
+   - Use `always_ff`, `always_comb`, `always_latch` instead of generic `always` so simulators/linters catch latch or sensitivity bugs at compile time.
+   - Use `logic` instead of `reg`/`wire` for single-driver signals.
+
+## 2. Reusable RTL Templates
+### Glitch-Free Clock Multiplexer (2:1)
+Switching clocks with a plain `assign clk_out = sel ? clk1 : clk0;` creates runt pulses/glitches.
+Fix: Use two negative-edge-triggered (or 2-FF) cross-coupled enable chains:
+- Enable `en0` only turns ON when `~sel && ~en1_sync_to_clk0`.
+- Enable `en1` only turns ON when `sel && ~en0_sync_to_clk1`.
+- Gate each clock cleanly with its enable (active low/latch-based ICG style) and OR the two gated clocks.
+
+### Divide-by-3 Clock Divider with 50% Duty Cycle
+- A mod-3 counter (`0 -> 1 -> 2 -> 0`) generates `pos_cnt` on `posedge clk` (high for 1 cycle, e.g. state 0 or 0..1) and `neg_cnt` on `negedge clk` (shifted by half a clock).
+- Combine `clk_div3 = (pos_cnt == 2'd0) | (neg_cnt == 2'd0)` (or `pos_flag | neg_flag` where each is high for 1 full cycle? Wait: if high for 1 cycle on posedge and 1 cycle on negedge overlapping by 0.5 cycle -> total high = 1.5 cycles out of 3 = exact 50% duty cycle!).
+
+## 3. SystemVerilog Assertions (SVA)
+- **Immediate assertions**: Procedural checks inside `always`/`initial` (`assert (a == b)`).
+- **Concurrent assertions**: Clocked temporal properties evaluated across cycles:
+  - `|->` (Overlapping implication): Consequent starts in the SAME cycle antecedent matches.
+  - `|=>` (Non-overlapping implication): Consequent starts in the NEXT cycle (`##1`).
+  - Example: `req |-> ##[1:3] ack` (if `req` is high, `ack` must assert within 1 to 3 cycles).
+  - Useful functions: `$rose(sig)`, `$fell(sig)`, `$stable(sig)`, `$past(sig, 1)`, `$onehot(bus)`.
+
+## 4. UVM (Universal Verification Methodology) Deep Dive
+### Hierarchy & Components:
+- `uvm_test`: Top-level test; configures env, starts virtual/main sequences.
+- `uvm_env`: Container holding agents, scoreboard, coverage collector, register model (RAL).
+- `uvm_agent`: Wraps `uvm_sequencer`, `uvm_driver`, `uvm_monitor` (Active mode drives+monitors; Passive mode monitors only).
+- `uvm_scoreboard`: Compares actual DUT output (from monitor) vs expected output (from reference model).
+
+### UVM Phases (Execution Order):
+1. `build_phase` (top-down): Create components using `type_id::create(...)` (Factory pattern).
+2. `connect_phase` (bottom-up): Connect TLM `analysis_port` -> `analysis_export` / `uvm_tlm_analysis_fifo` and `driver.seq_item_port.connect(sequencer.seq_item_export)`.
+3. `end_of_elaboration_phase`: Print topology, final checks.
+4. `run_phase` (task, time-consuming, parallel across components): Reset, drive, monitor. Uses `phase.raise_objection(this)` / `phase.drop_objection(this)` to control simulation end.
+5. `extract_phase`, `check_phase`, `report_phase`: Summarize pass/fail & coverage.
+
+### Factory & Config DB:
+- `uvm_config_db#(virtual my_if)::set(null, "*", "vif", vif)` passes interface handle from top module to UVM components.
+- Factory override (`set_type_override_by_type`) swaps base transaction/driver for specialized error-injection versions without editing testbench code.
