@@ -1,0 +1,46 @@
+====== VLSI INTERVIEW QUESTIONS & NUMERICALS (TOP COMPANIES) ======
+
+## 1. Max Clock Frequency Calculation (Classic STA Numerical)
+Question: FF1 has T_cq = 1.2 ns, combinational logic T_comb = 5.5 ns, FF2 has T_setup = 0.8 ns, T_hold = 0.4 ns. Clock skew from FF1 to FF2 is +0.5 ns (capture clock arrives 0.5 ns later). What is the max clock frequency? Also check hold!
+Solution:
+- Setup check: T_period >= T_cq + T_comb + T_setup - T_skew
+  T_period >= 1.2 + 5.5 + 0.8 - 0.5 = 7.0 ns
+  Max Frequency = 1 / 7.0 ns = 142.86 MHz.
+- Hold check: T_cq + T_comb >= T_hold + T_skew
+  1.2 + 5.5 = 6.7 ns >= 0.4 + 0.5 = 0.9 ns -> Hold MET with +5.8 ns slack.
+
+## 2. What if the Combinational Logic is Removed (Shift Register, T_comb = 0) with Skew?
+Question: T_cq(min) = 0.2 ns, T_hold = 0.3 ns, T_comb = 0 ns. What is the maximum positive skew allowed before hold fails?
+Solution:
+- Hold condition: T_cq(min) + T_comb(min) >= T_hold + T_skew
+- 0.2 + 0 >= 0.3 + T_skew => T_skew <= -0.1 ns!
+- Any positive skew (even 0 skew!) violates hold here; you MUST add at least 0.1 ns buffer delay on the data path (plus margin for OCV).
+
+## 3. Why is PMOS Sized ~2x Wider Than NMOS in a Standard CMOS Inverter?
+- Electron mobility (mu_n) in silicon is roughly 2 to 2.5x higher than hole mobility (mu_p).
+- Sizing (W/L)_p ≈ 2 * (W/L)_n equalizes pull-up and pull-down drive strengths, giving symmetric rise/fall times (t_pLH ≈ t_pHL) and centering the switching threshold V_M near VDD/2 for maximum noise margins.
+- Note: In FinFETs (16nm and below), mobility difference is smaller (~1.2–1.5x) due to strained silicon and crystal orientation, and width is quantized in integer number of fins.
+
+## 4. CMOS 6T SRAM Cell Ratios (Read & Write Stability)
+- 6T SRAM has 2 pull-up PMOS (PU), 2 pull-down NMOS (PD), and 2 access NMOS (AX).
+- **Read stability (Cell Ratio / CR = (W/L)_PD / (W/L)_AX)**:
+  - During Read, bitlines are precharged to VDD, wordline (WL) turns ON AX. The '0' storage node rises slightly due to voltage divider between AX and PD.
+  - To prevent flipping the stored '0', PD must be stronger than AX: typically CR >= 1.2 to 2.0.
+- **Write-ability (Pull-up Ratio / PR = (W/L)_PU / (W/L)_AX)**:
+  - During Write '0', bitline is pulled to GND. AX must overpower PU to pull the '1' node below the inverter trip point.
+  - AX must be stronger than PU: typically PR <= 1.0 (PU weaker than AX).
+- Sizing hierarchy in 6T SRAM: PD > AX > PU.
+
+## 5. Short-Channel Effects in Deep Submicron MOSFETs
+- **DIBL (Drain-Induced Barrier Lowering)**: High V_ds lowers the source-channel potential barrier, reducing V_th as channel length shrinks -> higher subthreshold leakage!
+- **Velocity Saturation**: At high lateral electric fields, carrier velocity saturates (v_sat) instead of increasing linearly with E -> I_dsat becomes linear in (V_gs - V_th) instead of quadratic!
+- **Hot Carrier Injection (HCI)**: High-energy carriers get trapped in gate oxide, permanently shifting V_th over time.
+- **Subthreshold Leakage**: Exponentially increases as V_th decreases (`I_sub ~ exp(-V_th / (n*V_T))`). FinFET & GAAFET (nanosheets) wrap the gate around 3 or 4 sides of the channel for superior electrostatic control, suppressing DIBL and leakage.
+
+## 6. Logical Effort & Delay Optimization
+- Gate delay d = f + p = g*h + p, where:
+  - g = logical effort (Inverter = 1, 2-NAND = 4/3, 2-NOR = 5/3)
+  - h = electrical effort = C_out / C_in
+  - p = parasitic delay (Inverter ≈ 1, N-input gate ≈ N)
+- Total path delay is minimized when each stage bears equal stage effort `f = (G * B * H)^(1/N)`, and optimal stage effort per stage is ~4 (hence the famous **FO4** rule of thumb!).
+- Why NAND is preferred over NOR in CMOS: 2-NAND has series NMOS (fast electrons) and parallel PMOS, giving g = 4/3, whereas 2-NOR has series PMOS (slow holes) and parallel NMOS, giving g = 5/3 (slower and larger area for equal drive).
