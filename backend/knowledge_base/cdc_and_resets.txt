@@ -1,0 +1,56 @@
+====== CLOCK DOMAIN CROSSING (CDC) & RESET ARCHITECTURE ======
+
+## 1. Metastability & MTBF
+When data changes inside the setup/hold window of a flip-flop, the internal cross-coupled latch enters an unstable equilibrium (between 0 and VDD) and takes unbounded time to resolve.
+Mean Time Between Failures (MTBF):
+  MTBF = exp(t_res / tau) / (T_w * f_clk * f_data)
+Where:
+- t_res = available resolution time (typically T_clk - T_comb_between_sync_FFs)
+- tau = regeneration time constant of the FF (depends on process node & gain-bandwidth)
+- T_w = metastability window (approx T_setup + T_hold)
+- f_clk = capture clock frequency, f_data = data toggle rate
+Key rule: Keep the path between the 1st and 2nd synchronizer FF completely free of combinational logic so t_res is maximized!
+
+## 2. Single-Bit CDC Synchronizers
+### A. 2-Flip-Flop (2-FF) Synchronizer (Slow-to-Fast or Quasi-Static)
+- Use ONLY for single-bit level signals that remain stable for at least 1.5–2 capture clock cycles.
+- Add synthesis attributes (`ASYNC_REG = "TRUE"` in Vivado, `dont_touch` in ASIC) so tools place the 2 FFs close together and never optimize them away.
+- TRAP: Never feed an unregistered combinational signal directly into a synchronizer! Always register the signal in the source domain first (prevents glitches from being sampled).
+
+### B. Pulse / Toggle Synchronizer (Fast-to-Slow or Narrow Pulses)
+- A 1-cycle pulse in a fast domain can be missed by a slower capture clock.
+- Solution: Convert the pulse into a level toggle (`q <= q ^ pulse`) in the source domain -> pass through 2-FF sync in destination domain -> edge-detect (`sync_d1 ^ sync_d2`) to regenerate a 1-cycle pulse in the destination domain.
+- Limitation: Input pulses must be separated by at least 2 destination clock periods (unless backpressure/ack is added).
+
+### C. Closed-Loop Handshake (REQ / ACK)
+- Source asserts `req`, holds data bus stable.
+- Destination 2-FF syncs `req`, samples data, asserts `ack`.
+- Source 2-FF syncs `ack`, deasserts `req`.
+- Slowest latency, but 100% reliable across ANY clock frequency ratio.
+
+## 3. Multi-Bit CDC & Asynchronous FIFO
+### Why 2-FF Sync Fails on Multi-Bit Buses:
+Different bits have slightly different routing delays (skew). A binary transition like `0111 -> 1000` (7 to 8) can be sampled mid-transition as `1111` (15) or `0000` (0), causing catastrophic data corruption.
+
+### Solutions for Multi-Bit CDC:
+1. **Gray Code Conversion** (for counters/FIFO pointers):
+   - Adjacent numbers differ by ONLY 1 bit (`bin ^ (bin >> 1)`).
+   - Even if the changing bit hits metastability, the sampled value is either the old pointer or the new pointer—never a bogus value!
+2. **Mux / Enable Synchronizer** (Data + Control):
+   - Synchronize only the 1-bit `valid`/`enable` control signal via 2-FF sync; hold multi-bit `data` stable on the source register until `valid` arrives.
+   - Constrain data path with `set_max_delay -datapath_only` < 1 destination clock period.
+3. **Asynchronous FIFO** (High-throughput streaming):
+   - Dual-port SRAM/register array with separate `wr_clk` and `rd_clk`.
+   - Use `(N+1)`-bit Gray-coded pointers for a depth-`2^N` FIFO:
+     - Extra MSB distinguishes FULL from EMPTY when lower `N` bits match.
+     - **EMPTY**: `rd_ptr_gray == wr_ptr_gray_sync_to_rd` (all bits equal).
+     - **FULL**: MSB and 2nd-MSB of `wr_ptr_gray` are inverted compared to `rd_ptr_gray_sync_to_wr`, and remaining lower bits are equal:
+       `full = (wr_gray == {~rd_gray_sync[N:N-1], rd_gray_sync[N-2:0]})`
+   - Constraint: `set_max_delay -datapath_only` between Gray pointer registers and first sync FF (e.g. <= min(T_wr, T_rd)).
+
+## 4. Reset Architecture Best Practices
+- **Synchronous Reset**: Sampled only at clock edge. Glitch-free, smaller FF, but requires an active clock to reset!
+- **Asynchronous Reset**: Resets immediately without clock. Risk: asynchronous de-assertion can violate recovery/removal time and cause partial reset across FFs!
+- **Reset Synchronizer (Async Assert, Sync De-assert — Industry Standard)**:
+  - A 2-FF chain where `rst_n` drives the async clear pin of both FFs, and D of FF1 is tied to `1'b1`.
+  - Assertion is immediate (async); de-assertion is synchronized to the target clock (`clk`), guaranteeing clean recovery/removal timing!
