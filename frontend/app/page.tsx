@@ -16,9 +16,13 @@ import {
   BookOpen,
   Code2,
   CircuitBoard,
+  Target,
+  Activity,
 } from "lucide-react";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+type ModeId = "tutor" | "debugger" | "interview" | "timing_report";
+
 interface Message {
   id: string;
   role: "user" | "assistant";
@@ -37,18 +41,94 @@ function createSessionId(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// ─── Suggested questions ─────────────────────────────────────────────────────
-const SUGGESTIONS = [
-  { icon: "⚡", text: "Explain setup and hold time violations" },
-  { icon: "🔬", text: "What is Clock Tree Synthesis and why is it needed?" },
-  { icon: "💻", text: "Write a Verilog code for a 4-bit counter" },
-  { icon: "📐", text: "What is the VLSI physical design flow step by step?" },
-  { icon: "🔋", text: "Explain clock gating and power gating techniques" },
-  { icon: "🧪", text: "What is UVM and how is a testbench structured?" },
+// ─── Modes & Suggestions ─────────────────────────────────────────────────────
+const MODES: { id: ModeId; label: string; shortLabel: string; icon: any; placeholder: string }[] = [
+  {
+    id: "tutor",
+    label: "Concept Tutor",
+    shortLabel: "Tutor",
+    icon: BookOpen,
+    placeholder: "Ask any VLSI concept (STA, CDC, CMOS, Physical Design, UVM)...",
+  },
+  {
+    id: "debugger",
+    label: "RTL / SDC Debugger",
+    shortLabel: "Debugger",
+    icon: Code2,
+    placeholder: "Paste Verilog, SystemVerilog, or SDC constraints to debug...",
+  },
+  {
+    id: "interview",
+    label: "Mock Interview",
+    shortLabel: "Interview",
+    icon: Target,
+    placeholder: "Type 'Start RTL/STA interview' or type your answer...",
+  },
+  {
+    id: "timing_report",
+    label: "Timing Analyzer",
+    shortLabel: "Timing",
+    icon: Activity,
+    placeholder: "Paste a PrimeTime/Tempus timing report or setup/hold slack scenario...",
+  },
 ];
+
+const SUGGESTIONS_BY_MODE: Record<ModeId, { icon: string; text: string }[]> = {
+  tutor: [
+    { icon: "⚡", text: "Explain setup and hold time violations with equations" },
+    { icon: "🔬", text: "Why does 2-FF sync fail on multi-bit buses and how does Gray-code FIFO fix it?" },
+    { icon: "📐", text: "Explain OCV, AOCV, POCV, and CPPR in Static Timing Analysis" },
+    { icon: "🔋", text: "Explain clock gating (ICG), power gating, and Multi-Vt techniques" },
+    { icon: "🧠", text: "Explain 6T SRAM cell ratio (CR) and pull-up ratio (PR) sizing" },
+    { icon: "🛠️", text: "What is Antenna Effect and Electromigration and how do we fix them?" },
+  ],
+  debugger: [
+    {
+      icon: "🐛",
+      text: "Debug this Verilog FSM for latches and blocking/non-blocking bugs:\nalways @(posedge clk) q = d;\nalways @(*) begin if (en) out = in; end",
+    },
+    {
+      icon: "⏱️",
+      text: "Review this SDC: set_multicycle_path 2 -setup -from [get_clocks clk1] -to [get_clocks clk2]",
+    },
+    {
+      icon: "🔄",
+      text: "Write a synthesizable glitch-free 2:1 clock mux in SystemVerilog",
+    },
+    {
+      icon: "🧪",
+      text: "Write an SVA assertion checking that ack arrives 1 to 3 cycles after req",
+    },
+  ],
+  interview: [
+    { icon: "🎯", text: "Start a Qualcomm/NVIDIA style RTL & STA mock interview" },
+    { icon: "💻", text: "Ask me a hard Clock Domain Crossing (CDC) interview question" },
+    { icon: "⚡", text: "Give me a setup/hold numerical problem with clock skew" },
+    { icon: "🏗️", text: "Quiz me on Physical Design, CTS, and IR drop" },
+  ],
+  timing_report: [
+    {
+      icon: "📊",
+      text: "FF1 T_cq=1.2ns, T_comb=5.5ns, FF2 T_setup=0.8ns, T_hold=0.4ns, skew=+0.5ns. Find max frequency and hold slack.",
+    },
+    {
+      icon: "🚨",
+      text: "I have a -0.45ns setup violation on a 16-stage mux path with HVT cells and high fanout. How do I close timing?",
+    },
+    {
+      icon: "⏱️",
+      text: "How do I fix a -0.18ns hold violation on a shift-register path without hurting setup?",
+    },
+    {
+      icon: "🔍",
+      text: "How do I debug a PrimeTime report showing large transition time and net delay?",
+    },
+  ],
+};
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function Home() {
+  const [mode, setMode] = useState<ModeId>("tutor");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -57,6 +137,9 @@ export default function Home() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+
+  const currentMode = MODES.find((m) => m.id === mode) || MODES[0];
+  const suggestions = SUGGESTIONS_BY_MODE[mode];
 
   // Auto-scroll to bottom
   const scrollToBottom = useCallback(() => {
@@ -101,13 +184,18 @@ export default function Home() {
       setMessages((prev) => [...prev, userMsg]);
       setLoading(true);
 
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 50000);
+
       try {
         const res = await fetch(`${API_URL}/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             message: msg,
             session_id: sessionIdRef.current,
+            mode,
           }),
         });
 
@@ -127,10 +215,13 @@ export default function Home() {
         };
         setMessages((prev) => [...prev, aiMsg]);
       } catch (err: any) {
+        const isAbort = err?.name === "AbortError";
         const isNetworkErr =
           err instanceof TypeError ||
           String(err?.message || "").toLowerCase().includes("failed to fetch");
-        const errorText = isNetworkErr
+        const errorText = isAbort
+          ? "⚠️ **Request Timed Out** — The server took too long to respond (free-tier cold start or busy AI model). Please try again."
+          : isNetworkErr
           ? "⚠️ **Backend Unreachable** — The VLSI-AI server may be waking up from sleep (~30s on free tier). Please wait a moment and try again."
           : `⚠️ **Backend Error** — ${err?.message || "Unexpected error occurred."}`;
 
@@ -142,10 +233,11 @@ export default function Home() {
         };
         setMessages((prev) => [...prev, errMsg]);
       } finally {
+        clearTimeout(timeoutId);
         setLoading(false);
       }
     },
-    [input, loading]
+    [input, loading, mode]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -163,33 +255,58 @@ export default function Home() {
   return (
     <div className="flex flex-col h-screen bg-slate-950 overflow-hidden">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-900/80 backdrop-blur-md shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/30">
-              <CircuitBoard className="w-5 h-5 text-white" />
+      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md shrink-0">
+        <div className="flex items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+                <CircuitBoard className="w-5 h-5 text-white" />
+              </div>
+              <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-400 rounded-full border-2 border-slate-900" />
             </div>
-            <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-400 rounded-full border-2 border-slate-900" />
+            <div>
+              <h1 className="text-base font-bold text-white leading-tight">VLSI-AI</h1>
+              <p className="text-xs text-slate-400 leading-tight">Expert VLSI Design Assistant</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-base font-bold text-white leading-tight">VLSI-AI</h1>
-            <p className="text-xs text-slate-400 leading-tight">Expert VLSI Design Assistant</p>
+
+          <div className="flex items-center gap-2">
+            <span className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-400/10 px-2.5 py-1 rounded-full border border-emerald-400/20">
+              <Zap className="w-3 h-3" /> VLSI Expert AI
+            </span>
+            {messages.length > 0 && (
+              <button
+                onClick={clearChat}
+                className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
+                title="Clear chat"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-400/10 px-2.5 py-1 rounded-full border border-emerald-400/20">
-            <Zap className="w-3 h-3" /> VLSI Expert AI
-          </span>
-          {messages.length > 0 && (
-            <button
-              onClick={clearChat}
-              className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-400/10 transition-colors"
-              title="Clear chat"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
+        {/* ── Mode Selector Bar ──────────────────────────────────────────────── */}
+        <div className="flex items-center gap-1.5 px-4 pb-2.5 overflow-x-auto">
+          {MODES.map((m) => {
+            const Icon = m.icon;
+            const active = mode === m.id;
+            return (
+              <button
+                key={m.id}
+                onClick={() => setMode(m.id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all ${
+                  active
+                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-500/30"
+                    : "bg-slate-800/70 text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-slate-700/60"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{m.label}</span>
+                <span className="sm:hidden">{m.shortLabel}</span>
+              </button>
+            );
+          })}
         </div>
       </header>
 
@@ -200,46 +317,28 @@ export default function Home() {
       >
         {messages.length === 0 ? (
           /* Welcome screen */
-          <div className="max-w-2xl mx-auto text-center space-y-8 pt-8">
+          <div className="max-w-2xl mx-auto text-center space-y-8 pt-6">
             <div className="space-y-3">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center mx-auto shadow-2xl shadow-indigo-500/40">
                 <Cpu className="w-9 h-9 text-white" />
               </div>
               <h2 className="text-2xl font-bold text-white">Welcome to VLSI-AI</h2>
               <p className="text-slate-400 text-sm max-w-md mx-auto leading-relaxed">
-                Your expert AI assistant for <span className="text-indigo-400 font-medium">VLSI design</span>,
-                RTL coding, timing analysis, physical design, verification, and everything in between.
+                Your specialized AI assistant for <span className="text-indigo-400 font-medium">VLSI design</span> —
+                STA, CDC, RTL/SystemVerilog, UVM, Physical Design, and interview prep.
               </p>
             </div>
 
-            {/* Feature pills */}
-            <div className="flex flex-wrap gap-2 justify-center">
-              {[
-                { icon: Code2, label: "RTL / HDL" },
-                { icon: Zap, label: "STA & Timing" },
-                { icon: CircuitBoard, label: "Physical Design" },
-                { icon: BookOpen, label: "Verification" },
-              ].map(({ icon: Icon, label }) => (
-                <span
-                  key={label}
-                  className="flex items-center gap-1.5 text-xs bg-slate-800 text-slate-300 px-3 py-1.5 rounded-full border border-slate-700"
-                >
-                  <Icon className="w-3.5 h-3.5 text-indigo-400" />
-                  {label}
-                </span>
-              ))}
-            </div>
-
-            {/* Suggestions */}
+            {/* Suggestions for active mode */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
-              {SUGGESTIONS.map((s) => (
+              {suggestions.map((s) => (
                 <button
                   key={s.text}
                   onClick={() => sendMessage(s.text)}
                   className="flex items-start gap-3 p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 hover:bg-slate-800 transition-all text-sm text-slate-300 hover:text-white text-left group"
                 >
                   <span className="text-lg shrink-0 mt-0.5">{s.icon}</span>
-                  <span className="leading-snug">{s.text}</span>
+                  <span className="leading-snug line-clamp-3">{s.text}</span>
                 </button>
               ))}
             </div>
@@ -348,7 +447,7 @@ export default function Home() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask anything about VLSI... (Shift+Enter for new line)"
+              placeholder={currentMode.placeholder}
               rows={1}
               className="flex-1 bg-transparent resize-none text-sm text-slate-100 placeholder-slate-500 outline-none py-1.5 max-h-40"
             />
