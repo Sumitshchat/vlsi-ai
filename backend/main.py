@@ -32,10 +32,9 @@ app.add_middleware(
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 MODEL_CANDIDATES = [
-    "gemini-2.5-flash",
-    "gemini-flash-latest",
     "gemini-3.8-flash",
-    "gemini-2.0-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash",
 ]
 EMBEDDING_MODEL = "gemini-embedding-001"
 MAX_SESSIONS = 200
@@ -63,6 +62,30 @@ RULES:
 2. Be technically rigorous, clear, and well-structured. Use equations, timing diagrams in text, or clean Verilog/SystemVerilog/SDC/TCL snippets when helpful.
 3. Explain complex concepts step-by-step so both students and working engineers benefit.
 4. Ground answers in the provided reference context when relevant. Never fabricate foundry-specific process numbers or proprietary EDA flags—state assumptions clearly."""
+
+
+MODE_INSTRUCTIONS = {
+    "tutor": (
+        "ACTIVE MODE: Concept Tutor. Explain concepts clearly from first principles, "
+        "include key timing/physics equations, ASCII diagrams when helpful, and practical VLSI takeaways."
+    ),
+    "debugger": (
+        "ACTIVE MODE: RTL / SDC / UVM Debugger. Inspect the user's Verilog, SystemVerilog, VHDL, or SDC snippet strictly. "
+        "List every synthesis, simulation-vs-synthesis mismatch, latch, CDC, reset, or timing-constraint bug line-by-line, "
+        "explain the exact root cause, and provide clean corrected code."
+    ),
+    "interview": (
+        "ACTIVE MODE: VLSI Mock Interviewer (Qualcomm / NVIDIA / Intel / TI / Synopsys style). "
+        "If the user is starting or asking for a question, ask ONE focused, challenging VLSI interview question (no spoilers). "
+        "If the user is answering your previous question, grade it out of 10, highlight what was great and what an interviewer would probe next, "
+        "give the ideal concise answer, and then ask the next follow-up question."
+    ),
+    "timing_report": (
+        "ACTIVE MODE: Timing Report & Signoff Analyzer. Break down the user's PrimeTime/Tempus/Innovus timing report or timing scenario: "
+        "identify Startpoint, Endpoint, Clock Group, Launch vs Capture Clock Path, Skew/OCV impact, Data Path bottleneck (cell vs net delay, high fanout, bad transition), "
+        "and provide prioritized fixes (RTL, SDC, Synthesis, and PnR/ECO)."
+    ),
+}
 
 
 # ─── Knowledge Base & Hybrid RAG Engine ──────────────────────────────────────
@@ -251,7 +274,7 @@ class VLSIRagEngine:
             temperature=0.2,
         )
 
-        last_err: Optional[Exception] = None
+        errors: List[str] = []
         for model_name in candidates:
             try:
                 resp = client.models.generate_content(
@@ -264,26 +287,28 @@ class VLSIRagEngine:
                     self._active_model = model_name
                     return answer
             except Exception as exc:
-                last_err = exc
                 err_str = str(exc).lower()
+                errors.append(f"{model_name}: {exc}")
                 # If API key itself is invalid, fail fast rather than retrying all models
                 if "api_key_invalid" in err_str or "api key not valid" in err_str:
                     raise RuntimeError("Invalid GEMINI_API_KEY configured on backend.") from exc
                 print(f"Model {model_name} failed ({exc}), trying next candidate...")
 
-        raise RuntimeError(f"All Gemini models failed. Last error: {last_err}")
+        raise RuntimeError("All Gemini models failed -> " + " | ".join(errors))
 
-    def ask(self, message: str, session_id: str = "default") -> str:
+    def ask(self, message: str, session_id: str = "default", mode: str = "tutor") -> str:
         client = self._get_client()
         context_chunks = self._retrieve(message, client, k=5)
         context_block = "\n\n---\n\n".join(context_chunks)
+        mode_note = MODE_INSTRUCTIONS.get(mode, MODE_INSTRUCTIONS["tutor"])
 
         with self._lock:
             history = list(self._sessions.get(session_id, []))
 
         augmented_prompt = (
+            f"{mode_note}\n\n"
             f"Reference Context from VLSI Knowledge Base:\n{context_block}\n\n"
-            f"User Question:\n{message}"
+            f"User Message:\n{message}"
         )
 
         contents = history + [
@@ -320,6 +345,7 @@ engine = VLSIRagEngine()
 class ChatRequest(BaseModel):
     message: str
     session_id: Optional[str] = "default"
+    mode: Optional[str] = "tutor"
 
 
 class ChatResponse(BaseModel):
@@ -349,8 +375,11 @@ def chat(req: ChatRequest):
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     sid = (req.session_id or "default").strip() or "default"
+    mode = (req.mode or "tutor").strip().lower()
+    if mode not in MODE_INSTRUCTIONS:
+        mode = "tutor"
     try:
-        answer = engine.ask(req.message.strip(), session_id=sid)
+        answer = engine.ask(req.message.strip(), session_id=sid, mode=mode)
         return ChatResponse(answer=answer, session_id=sid)
     except Exception as e:
         print("ERROR IN CHAT ENDPOINT:")
