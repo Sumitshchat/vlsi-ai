@@ -1,0 +1,41 @@
+====== PHYSICAL DESIGN, CLOCK TREE & SIGNOFF ======
+
+## 1. Floorplanning & Macro Placement Rules
+- Place hard macros (SRAMs, PLLs, analog IPs) near chip boundaries/edges so the central core area remains open and contiguous for standard cell placement.
+- Maintain proper **halo / keepout margin** around macros to prevent standard cells from crowding macro pins and causing routing congestion.
+- Align macro pins facing the core logic; avoid creating narrow channels between macros (< ~15-20um) where cells get trapped with poor power/routing access.
+- Reserve **endcap cells** (boundary protection) and **well-tap cells** (prevent CMOS latch-up by tying N-well to VDD and P-substrate to VSS at regular intervals).
+
+## 2. Power Planning & IR Drop
+- Power grid uses upper thick metal layers (lower sheet resistance) for VDD/VSS rings and vertical/horizontal stripes, dropping down via stacked vias to M1 standard-cell rails.
+- **Static IR drop**: Average current `I_avg * R_grid`.
+- **Dynamic IR drop**: Peak switching current `L * di/dt + I_peak * R_grid` during clock edges when thousands of FFs switch simultaneously.
+- Fixes for IR drop:
+  1. Add **Decoupling Capacitors (Decap cells)** near high-switching blocks (local charge reservoirs).
+  2. Widen power straps / add extra power vias (via-pillars) in hotspots.
+  3. Spread high-toggle registers or reduce simultaneous switching (clock skewing).
+
+## 3. Placement & Congestion
+- Stages: Global Placement -> Legalization (snap to rows/sites without overlap) -> Detailed Placement (wirelength/timing swap).
+- **Congestion causes**: High pin density (e.g., AOI/OAI/MUX4 cells clustered together), narrow macro channels, high-fanout nets.
+- Fixes: Cell padding, placement blockages (partial/soft/hard), pin-density-aware placement, or RTL restructuring.
+
+## 4. Clock Tree Synthesis (CTS)
+- Goals: Minimize **skew** (difference in arrival time between FFs), minimize **insertion delay** (latency, which hurts OCV/power), meet **transition/slew** and **max_cap** targets.
+- Use **symmetric clock buffers/inverters** (50% rise/fall symmetry to preserve duty cycle).
+- Apply **NDR (Non-Default Rules)**: Double width (2W) to reduce wire resistance/EM, and double spacing (2S) or **shielding** (VSS lines flanking clock net) to eliminate crosstalk/coupling jitter.
+- **Clock Gating (ICG)**: Integrated Clock Gating cells should be placed early/high in the tree when gating large banks to save maximum clock-tree dynamic power.
+
+## 5. Routing, Antenna Effect & Electromigration (EM)
+- **Crosstalk / SI (Signal Integrity)**: Capacitive coupling between adjacent nets causes **crosstalk delay** (aggressor switches opposite -> slows victim; same direction -> speeds victim, risking hold!) and **crosstalk glitch**. Fixes: NDR spacing, shielding, upsize victim driver, insert buffer on long parallel run.
+- **Antenna Effect (Plasma-Induced Gate Oxide Damage)**: During fabrication (plasma etching), long unconnected metal segments collect charge and blow out thin gate oxide before upper metal layers connect to a diffusion diode.
+  - Fixes:
+    1. **Metal Layer Jumping**: Break the long wire up to a higher metal layer and drop back down near the gate.
+    2. **Antenna Diode Insertion**: Connect a reverse-biased diode close to the gate input to bleed charge safely to substrate.
+- **Electromigration (EM)**: High unidirectional current density physically displaces metal atoms over time, creating voids (opens) or hillocks (shorts).
+  - Worse on DC/power lines and clock trunks; fixed by widening metal tracks, adding parallel vias, or downsizing oversized drivers.
+
+## 6. Signoff & ECO (Engineering Change Order)
+- Signoff checks: Multi-corner multi-mode (MCMM) STA, DRC, LVS, ERC (Electrical Rule Check), IR Drop, EM, Formal Equivalence (LEC: RTL vs Post-PnR Netlist).
+- **Metal-only ECO**: Uses pre-placed **Spare Cells** already in the silicon base layers; only upper metal/via masks change (saves millions in mask cost!).
+- **All-layer ECO**: Modifies standard cell placement + metal when spare cells aren't enough.
