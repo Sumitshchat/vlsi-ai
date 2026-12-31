@@ -1,0 +1,67 @@
+====== STATIC TIMING ANALYSIS (STA) & TIMING CLOSURE ======
+
+## 1. Fundamental Timing Equations (Flip-Flop to Flip-Flop)
+Consider a launch flip-flop FF1 (clock arrival T_clk1) and capture flip-flop FF2 (clock arrival T_clk2), with combinational data path delay T_comb, FF1 clock-to-Q delay T_cq, and clock period T_period.
+
+### Setup Time Check (Max-Delay Path — Worst-Case Slow Corner)
+Data launched at t = 0 must arrive at FF2 before the NEXT capture edge minus T_setup:
+- Data Arrival Time (AAT_setup) = T_clk1(max) + T_cq(max) + T_comb(max)
+- Data Required Time (RAT_setup) = T_period + T_clk2(min) - T_setup - T_uncertainty_setup
+- Setup Slack = RAT_setup - AAT_setup >= 0
+- Note: Clock skew = T_clk2 - T_clk1.
+  - Positive skew (T_clk2 > T_clk1) HELPS setup time.
+  - Negative skew (T_clk2 < T_clk1) HURTS setup time.
+- Setup depends directly on clock frequency (T_period). Lowering frequency (increasing T_period) fixes setup violations.
+
+### Hold Time Check (Min-Delay Path — Worst-Case Fast Corner)
+Data launched at t = 0 must NOT overwrite FF2's previous data before T_hold after the SAME clock edge:
+- Data Arrival Time (AAT_hold) = T_clk1(min) + T_cq(min) + T_comb(min)
+- Data Required Time (RAT_hold) = T_clk2(max) + T_hold + T_uncertainty_hold
+- Hold Slack = AAT_hold - RAT_hold >= 0
+- Positive skew (T_clk2 > T_clk1) HURTS hold time.
+- Hold is INDEPENDENT of clock frequency (T_period cancels out). You CANNOT fix a hold violation by slowing down the clock!
+
+## 2. Recovery and Removal Time (Asynchronous Reset/Set)
+For flip-flops with asynchronous reset (rst_n):
+- Recovery time: Minimum time rst_n must be de-asserted BEFORE the active clock edge (analogous to setup time).
+- Removal time: Minimum time rst_n must remain de-asserted AFTER the active clock edge (analogous to hold time).
+- Violating recovery/removal causes metastability on FF output even when D input is stable.
+
+## 3. On-Chip Variation (OCV), AOCV, and POCV
+Real silicon has process, voltage, and temperature (PVT) variations across the same die:
+- OCV: Applies a flat derate factor (e.g., +10% late / -10% early) to launch vs capture paths.
+  - For setup: launch path uses LATE derate, capture clock path uses EARLY derate.
+  - For hold: launch path uses EARLY derate, capture clock path uses LATE derate.
+  - CPPR (Clock Path Pessimism Removal) / CRPR: Removes artificial pessimism on the common clock path shared by launch and capture FFs.
+- AOCV (Advanced OCV): Derate depends on logic depth (number of stages) and bounding-box distance—deeper paths average out random variation.
+- POCV (Parametric OCV): Models cell delay statistically as a Gaussian distribution (mean mu + sigma) rather than flat derates; most accurate at 16nm/7nm/5nm/3nm.
+
+## 4. SDC Timing Exceptions & Common Traps
+- `set_false_path -from [get_clocks clkA] -to [get_clocks clkB]`:
+  - Disables timing checks between async clocks. TRAP: Never use false_path without an actual CDC synchronizer in RTL! Also, `set_false_path` ignores delay—for Gray-coded async FIFOs, use `set_max_delay -datapath_only` instead so skew across bits stays bounded!
+- `set_multicycle_path N -setup -from FF1 -to FF2`:
+  - Shifts setup check to cycle N, BUT by default hold is still checked at cycle N-1! Always pair with:
+    `set_multicycle_path (N-1) -hold -from FF1 -to FF2`
+- `set_clock_groups -asynchronous -group {clkA} -group {clkB}`:
+  - Cleaner than bidirectional false paths for unrelated clocks.
+- `set_case_analysis 0 [get_ports scan_mode]`:
+  - Forces functional mode analysis by tying test/mux select pins constant.
+
+## 5. Timing Closure Recipes (How Engineers Actually Fix Violations)
+### Fixing Setup Violations:
+1. Swap slow HVT cells on critical path to faster LVT/ULVT cells.
+2. Upsize weak driver cells (e.g., NAND2_X1 -> NAND2_X4) to reduce transition & load delay.
+3. Break long nets with repeaters/buffers; reduce fanout by cloning high-fanout registers.
+4. Apply useful skew (delay capture clock slightly, if hold margin permits).
+5. RTL fixes: pipeline combinational logic, balance mux/adder trees, move logic across register boundaries (retiming).
+
+### Fixing Hold Violations:
+1. Insert delay buffers/inverters on the DATA path (near capture FF D-pin).
+2. Downsize overly fast cells or swap LVT -> HVT on short/fast paths.
+3. NEVER blindly add delay to the capture clock path without checking upstream/downstream setup!
+
+## 6. Essential PrimeTime / Tempus Debug Commands
+- `report_timing -from [get_pins ...] -to [get_pins ...] -delay_type max -path_type full_clock_expanded -input_pins -nets -capacitance -transition_time`
+- `report_constraint -all_violators` (lists setup, hold, max_transition, max_capacitance, max_fanout violations)
+- `report_clock_timing -type skew` (inspects clock tree skew)
+- `check_timing` (finds unconstrained paths, missing clocks, unclocked registers, combinational loops)
